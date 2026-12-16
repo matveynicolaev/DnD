@@ -4,48 +4,43 @@
 #include <d3d11.h>
 #include <tchar.h>
 
-//DirectX 11
 #pragma comment(lib, "d3d11.lib")
 
-//заголовки и модули
 #include <vector>
 #include <string>
 #include <cstring>
 #include "Player.h"
 #include "Evil.h"
 #include "CharacterFactory.h"
+#include "EventBus.h"
+#include "SessionTracker.h"
 
-//глобальные ресурсы DirectX 11
 static ID3D11Device*            g_pd3dDevice = nullptr;
 static ID3D11DeviceContext*     g_pd3dDeviceContext = nullptr;
 static IDXGISwapChain*          g_pSwapChain = nullptr;
 static UINT                     g_ResizeWidth = 0, g_ResizeHeight = 0;
 static ID3D11RenderTargetView*  g_mainRenderTargetView = nullptr;
 
-//прототипы Win32 и DirectX 11
 bool CreateDeviceD3D(HWND hWnd);
 void CleanupDeviceD3D();
 void CreateRenderTarget();
 void CleanupRenderTarget();
 LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam);
 
-//точка входа
 int main(int, char**)
 {
-    // 1. Создание окна Win32
     WNDCLASSEXW wc = {
         sizeof(wc), CS_CLASSDC, WndProc, 0L, 0L,
         GetModuleHandle(nullptr), nullptr, nullptr, nullptr, nullptr,
-        L"AgrarniiImGuiClass", nullptr
+        L"DndImGuiClass", nullptr
     };
     ::RegisterClassExW(&wc);
     HWND hwnd = ::CreateWindowW(
-        wc.lpszClassName, L"Agrarnii — Редактор персонажа (Dear ImGui + DirectX 11)",
+        wc.lpszClassName, L"Dnd — Редактор персонажа (Dear ImGui + DirectX 11)",
         WS_OVERLAPPEDWINDOW, 100, 100, 1280, 800,
         nullptr, nullptr, wc.hInstance, nullptr
     );
 
-    // 2. Инициализация Direct3D 11
     if (!CreateDeviceD3D(hwnd))
     {
         CleanupDeviceD3D();
@@ -56,25 +51,20 @@ int main(int, char**)
     ::ShowWindow(hwnd, SW_SHOWDEFAULT);
     ::UpdateWindow(hwnd);
 
-    // 3. контекст Dear ImGui
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
     ImGuiIO& io = ImGui::GetIO(); (void)io;
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
 
-    //вкл поддержку кириллицы в шрифте ImGui
     io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\arial.ttf", 16.0f, nullptr, io.Fonts->GetGlyphRangesCyrillic());
 
     ImGui::StyleColorsDark();
 
-    //бэкенды Win32 и DirectX 11
     ImGui_ImplWin32_Init(hwnd);
     ImGui_ImplDX11_Init(g_pd3dDevice, g_pd3dDeviceContext);
 
-    //цвет фона окна
     ImVec4 clear_color = ImVec4(0.18f, 0.22f, 0.28f, 1.00f);
 
-    // 4. инициализация состояния игры (ДО главного цикла)
     Player player;
     player.Create(CreateCharacter(HeroType::Warrior));
 
@@ -101,9 +91,19 @@ int main(int, char**)
         hero->SetLvl(level);
         hero->SetHealth(health);
     }
-    addLog("Игра Agrarnii запущена");
+    addLog("Игра Dnd запущена");
 
-    // 5. Главный цикл 
+    EventBus eventBus;
+    SessionTracker tracker;
+    tracker.Bind(eventBus);
+
+    eventBus.Subscribe(EventType::LevelUp, [&](const GameEventData& e) {
+        addLog("[LVL UP] " + e.actorName + " достиг уровня " + std::to_string(e.value));
+    });
+    eventBus.Subscribe(EventType::EnemyDefeated, [&](const GameEventData& e) {
+        addLog("[ПОБЕДА] Повержен враг: " + e.actorName);
+    });
+
     bool done = false;
     while (!done)
     {
@@ -118,7 +118,6 @@ int main(int, char**)
         if (done)
             break;
 
-        //обработка изменения рзмера окна
         if (g_ResizeWidth != 0 && g_ResizeHeight != 0)
         {
             CleanupRenderTarget();
@@ -127,14 +126,14 @@ int main(int, char**)
             CreateRenderTarget();
         }
 
-        //начало нового кадра Dear ImGui
         ImGui_ImplDX11_NewFrame();
         ImGui_ImplWin32_NewFrame();
         ImGui::NewFrame();
+
         NPC* hero = player.GetCharacter();
         const char* classNames[] = { "Warrior", "Wizard", "Paladin" };
 
-        //главный редактор
+        // --- ОКНО 1: Главный редактор ---
         ImGui::Begin("Character Editor");
 
         if (ImGui::InputText("Name", characterName, IM_ARRAYSIZE(characterName)))
@@ -177,7 +176,6 @@ int main(int, char**)
 
         ImGui::Separator();
 
-        //кнопки управления характеристаками
         if (ImGui::Button("Heal"))
         {
             health += 10;
@@ -214,27 +212,38 @@ int main(int, char**)
                 hero->SetLvl(level);
                 hero->SetHealth(health);
             }
+            tracker.Reset();
             addLog("Reset: сброс на начальные параметры");
         }
 
-        //боевая сцена со злодеем
         if (ImGui::Button("Сразиться с Гоблином (Story)"))
         {
+            unsigned int oldLvl = hero ? hero->GetLvl() : 1;
             Evil goblin("Гоблин-Разбойник", 14, 35, 2);
+
             for (const auto& entry : player.Fight(goblin))
             {
                 addLog(entry);
             }
+
             if (hero)
             {
                 health = static_cast<int>(hero->GetHealth());
                 level = static_cast<int>(hero->GetLvl());
+
+                if (goblin.GetHealth() == 0)
+                {
+                    eventBus.Publish(EventType::EnemyDefeated, { goblin.GetName(), 0, "" });
+                }
+                if (hero->GetLvl() > oldLvl)
+                {
+                    eventBus.Publish(EventType::LevelUp, { hero->GetName(), static_cast<int>(hero->GetLvl()), "" });
+                }
             }
         }
 
         ImGui::Separator();
 
-        //сохр и загрузка персонажа , save.txt
         if (ImGui::Button("Save (save.txt)"))
         {
             if (player.Save("save.txt"))
@@ -269,10 +278,8 @@ int main(int, char**)
 
         ImGui::Separator();
 
-        //выбор цвета фона
         ImGui::ColorEdit3("Background Color", (float*)&clear_color);
 
-        //валидация границ ввода каждый кадр
         if (level < 1) level = 1;
         if (health < 0) health = 0;
         if (health > 100) health = 100;
@@ -287,12 +294,11 @@ int main(int, char**)
             hero->SetHealth(health);
         }
 
-        //вычисление состояния нпс после всех изменений здоровья
         bool isAlive = (health > 0);
 
         ImGui::End();
 
-        //статистика нпс
+        // --- ОКНО 2: Статистика персонажа ---
         if (showStatistics)
         {
             ImGui::Begin("Statistics", &showStatistics);
@@ -308,28 +314,30 @@ int main(int, char**)
             ImGui::Separator();
 
             ImGui::Text("Health: %d / 100", health);
-            //исп 100.0f - float, чтобы избежать деления на 0
             ImGui::ProgressBar(health / 100.0f);
+
             ImGui::Text("Stamina: %d / 100", stamina);
-                        ImGui::Text("Stamina: %d / 100", stamina);
-            //преобр % в долю от единицы 0.0f-1.0f
             ImGui::ProgressBar(stamina / 100.0f);
 
             ImGui::Text("Speed: %.1f", speed);
             ImGui::Text("State: %s", isAlive ? "Alive" : "Defeated");
 
+            ImGui::Separator();
+            ImGui::Text("Сессия — Уровней получено: %u", tracker.GetLevelsGained());
+            ImGui::Text("Сессия — Побеждено врагов: %u", tracker.GetEnemiesDefeated());
+
             ImGui::End();
         }
 
-        //журнал действий
+        // --- ОКНО 3: Журнал действий ---
         ImGui::Begin("Event Log");
-        for (const auto& entry : eventLog)
+                for (const auto& entry : eventLog)
         {
             ImGui::TextUnformatted(entry.c_str());
         }
         ImGui::End();
 
-        // 6. рендеринг кадра DirectX 11
+        // Рендеринг кадра DirectX 11
         ImGui::Render();
         const float clear_color_with_alpha[4] = {
             clear_color.x * clear_color.w,
@@ -341,10 +349,9 @@ int main(int, char**)
         g_pd3dDeviceContext->ClearRenderTargetView(g_mainRenderTargetView, clear_color_with_alpha);
         ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
 
-        g_pSwapChain->Present(1, 0); //VSync включён
+        g_pSwapChain->Present(1, 0);
     }
 
-    // 7. освобождение ресурсов при выходе
     ImGui_ImplDX11_Shutdown();
     ImGui_ImplWin32_Shutdown();
     ImGui::DestroyContext();
@@ -356,7 +363,6 @@ int main(int, char**)
     return 0;
 }
 
-//вспомогательные функции DirectX 11 и Win32
 bool CreateDeviceD3D(HWND hWnd)
 {
     DXGI_SWAP_CHAIN_DESC sd;
