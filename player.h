@@ -1,5 +1,8 @@
 #pragma once
+
 #include <memory>
+#include <string>
+#include <vector>
 #include "NPC.h"
 
 class Player {
@@ -8,9 +11,12 @@ private:
 
 public:
     void Create(std::unique_ptr<NPC> character);
-    NPC* GetCharacter();
-    bool Fight(NPC& enemy);
-    
-    // РќРѕРІС‹Р№ РјРµС‚РѕРґ РґР»СЏ РІС‹РїРѕР»РЅРµРЅРёСЏ РІСЃРµС… РїСЂР°РєС‚РёС‡РµСЃРєРёС… С‚СЂРµР±РѕРІР°РЅРёР№
-    bool SelectAndCreateCharacter();
+    NPC* GetCharacter() const { return currentCharacter.get(); }
+
+    //проведение боя, возврат журнала событий для gui
+    std::vector<std::string> Fight(NPC& enemy);
+
+    //сохран и загрузка состояния игрока
+    bool Save(const std::string& filename) const;
+    bool Load(const std::string& filename);
 };

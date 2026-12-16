@@ -1,116 +1,99 @@
 #include "Player.h"
-#include "Warrior.h"
-#include "Wizard.h"
-#include "Paladin.h"
-#include <iostream>
+#include "CharacterFactory.h"
+#include <fstream>
+#include <utility>
 
 void Player::Create(std::unique_ptr<NPC> character) {
     currentCharacter = std::move(character);
-    currentCharacter->Create();
+    if (currentCharacter) {
+        currentCharacter->Create();
+    }
 }
 
-NPC* Player::GetCharacter() {
-    return currentCharacter.get();
-}
-
-// Новый метод для интерактивного выбора персонажа и оружия с клавиатуры
-bool Player::SelectAndCreateCharacter() {
-    int heroChoice = 0;
-    int weaponChoice = 0;
-
-    // 1. Выбор персонажа
-    std::cout << "--- МЕНЮ ВЫБОРА ПЕРСОНАЖА ---\n";
-    std::cout << "1. Воин\n2. Волшебник\n3. Паладин\n";
-    std::cout << "Выберите вашего героя (1-3): ";
-    
-    if (!(std::cin >> heroChoice) || heroChoice < 1 || heroChoice > 3) {
-        std::cout << "\nОшибка: Некорректный ввод персонажа!\n";
-        return false;
-    }
-
-    HeroType selectedHero = static_cast<HeroType>(heroChoice);
-    std::unique_ptr<NPC> newHero;
-
-    // switch-case для обработки выбранного типа персонажа
-    switch (selectedHero) {
-        case HeroType::Warrior:
-            std::cout << "[Выбран Воин: Высокая защита и живучесть]\n";
-            newHero = std::make_unique<Warrior>();
-            break;
-        case HeroType::Wizard:
-            std::cout << "[Выбран Волшебник: Разрушительные заклинания]\n";
-            newHero = std::make_unique<Wizard>();
-            break;
-        case HeroType::Paladin:
-            std::cout << "[Выбран Паладин: Баланс силы и интеллекта]\n";
-            newHero = std::make_unique<Paladin>();
-            break;
-    }
-
-    // 2. Выбор качества оружия
-    std::cout << "\n--- МЕНЮ ВЫБОРА КАЧЕСТВА ОРУЖИЯ ---\n";
-    std::cout << "1. Обычное\n2. Необычное\n3. Редкое\n4. Эпическое\n5. Легендарное\n";
-    std::cout << "Выберите качество оружия (1-5): ";
-
-    if (!(std::cin >> weaponChoice) || weaponChoice < 1 || weaponChoice > 5) {
-        std::cout << "\nОшибка: Некорректный ввод качества оружия!\n";
-        return false;
-    }
-
-    WeaponQuality selectedWeapon = static_cast<WeaponQuality>(weaponChoice);
-    
-    // Задаем качество оружия созданному персонажу
-    newHero->SetWeaponQuality(selectedWeapon);
-    
-    // Вызываем базовую инициализацию (ввод имени и т.д.)
-    Create(std::move(newHero));
-    
-    // Пересчитываем характеристики с учетом качества оружия
-    currentCharacter->Relaculate(); 
-    
-    // Выводим финальную информацию о персонаже
-    std::cout << "\n--- ИТОГОВЫЕ ХАРАКТЕРИСТИКИ ПЕРСОНАЖА ---\n";
-    currentCharacter->GetInfo();
-
-    return true;
-}
-
-bool Player::Fight(NPC& enemy) {
+std::vector<std::string> Player::Fight(NPC& enemy) {
+    std::vector<std::string> battleLog;
     if (!currentCharacter) {
-        std::cout << "У игрока нет выбранного персонажа для боя!" << std::endl;
-        return false;
+        battleLog.push_back("[Ошибка]: Персонаж не создан!");
+        return battleLog;
+    }
+    if (currentCharacter->GetHealth() == 0) {
+        battleLog.push_back("[Бой невозможен]: Герой повержен (Defeated)!");
+        return battleLog;
     }
 
-    std::cout << "\n=== НАЧАЛО БОЯ ===" << std::endl;
+    battleLog.push_back("=== Бой с врагом: " + enemy.GetName() + " ===");
 
     while (currentCharacter->GetHealth() > 0 && enemy.GetHealth() > 0) {
         unsigned int playerDamage = currentCharacter->GetDamage();
-
         if (enemy.GetHealth() > playerDamage) {
             enemy.SetHealth(enemy.GetHealth() - playerDamage);
         } else {
             enemy.SetHealth(0);
         }
-        std::cout << "Игрок наносит " << playerDamage << " урона. У врага осталось HP: " << enemy.GetHealth() << std::endl;
+        battleLog.push_back(currentCharacter->GetName() + " наносит " + std::to_string(playerDamage) +
+                            " ур. (HP врага: " + std::to_string(enemy.GetHealth()) + ")");
 
         if (enemy.GetHealth() == 0) break;
 
-        unsigned int enemyDamage = enemy.GetDamage();
-        if (currentCharacter->GetHealth() > enemyDamage) {
-            currentCharacter->SetHealth(currentCharacter->GetHealth() - enemyDamage);
-        } else {
-            currentCharacter->SetHealth(0);
-        }
-        std::cout << "Враг атакует и наносит " << enemyDamage << " урона. У Игрока осталось HP: " << currentCharacter->GetHealth() << std::endl;
-        std::cout << "-----------------------------------" << std::endl;
+        battleLog.push_back(TakeDamage(*currentCharacter, enemy.GetDamage()));
     }
 
     if (currentCharacter->GetHealth() > 0) {
-        std::cout << "Победа! Вы повергли врага!" << std::endl;
-        currentCharacter->LvlUp();
-        return true;
+        battleLog.push_back("Победа! " + currentCharacter->LvlUp());
     } else {
-        std::cout << "Вы погибли в бою... Игра окончена." << std::endl;
+        battleLog.push_back("Поражение! Вы пали в бою.");
+    }
+    return battleLog;
+}
+
+bool Player::Save(const std::string& filename) const {
+    if (!currentCharacter) {
         return false;
     }
+
+    std::ofstream file(filename, std::ios::trunc);
+    if (!file) {
+        return false;
+    }
+
+    file << "AGRARNII_SAVE_V1" << '\n';
+    file << static_cast<int>(currentCharacter->GetClass()) << '\n';
+    currentCharacter->Save(file);
+
+    file.close();
+    return static_cast<bool>(file);
+}
+
+bool Player::Load(const std::string& filename) {
+    std::ifstream file(filename);
+    if (!file) {
+        return false;
+    }
+
+    std::string version;
+    int type = 0;
+    if (!(file >> version >> type)) {
+        return false;
+    }
+    if (version != "AGRARNII_SAVE_V1") {
+        return false;
+    }
+
+    if (type != static_cast<int>(HeroType::Warrior) &&
+        type != static_cast<int>(HeroType::Wizard) &&
+        type != static_cast<int>(HeroType::Paladin)) {
+        return false;
+    }
+
+    auto hero = CreateCharacter(static_cast<HeroType>(type));
+    if (!hero) {
+        return false;
+    }
+
+    if (!hero->Load(file)) {
+        return false;
+    }
+
+    currentCharacter = std::move(hero);
+    return true;
 }
